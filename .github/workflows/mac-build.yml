@@ -6,6 +6,8 @@ name: mac-build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [mac-build]
 
 jobs:
   build:
