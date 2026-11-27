@@ -171,6 +171,10 @@ fn current_version() -> Result<Version, String> {
 }
 
 async fn available_release(channel: UpdateChannel) -> Result<Option<Release>, String> {
+    // Self-built copies never update from Cap's own release channel.
+    if option_env!("CAP_NO_UPDATES").is_some() {
+        return Ok(None);
+    }
     let current = current_version()?;
     let stable = installer::fetch_release(UpdateChannel::Stable, &current)
         .await
