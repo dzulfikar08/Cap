@@ -865,7 +865,10 @@ impl CaptionsLayer {
         let font_family = match caption_data.settings.font.as_str() {
             "System Serif" => Family::Serif,
             "System Monospace" => Family::Monospace,
-            _ => Family::SansSerif,
+            "" | "System Sans-Serif" => Family::SansSerif,
+            // Any other value names an installed family (e.g. a brand font);
+            // cosmic-text falls back to another face when it is missing.
+            name => Family::Name(interned_font_name(name)),
         };
 
         let weight = if caption_data.settings.font_weight >= 700 {
@@ -1340,6 +1343,24 @@ fn calculate_caption_bounce(current_time: f64, start: f64, end: f64, fade_durati
     } else {
         0.0
     }
+}
+
+/// Font family names live as long as the process: the shaped-text cache keys
+/// on `Family<'static>`, and a project uses only a handful of names.
+fn interned_font_name(name: &str) -> &'static str {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut names = NAMES
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(found) = names.get(name) {
+        return found;
+    }
+    let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    names.insert(leaked);
+    leaked
 }
 
 #[cfg(test)]
