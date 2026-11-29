@@ -5,6 +5,11 @@ use cap_project::{TextLayout, TextSegment};
 /// rather than a bare crossfade.
 pub const TAKEOVER_FULLSCREEN_SHRINK: f32 = 0.92;
 const MIN_TRANSITION: f64 = 0.05;
+/// Fullscreen texts this close together hand the frame over without the
+/// display showing in between. The gap is still a hold boundary, so the
+/// recording clock runs through it: a card can freeze one frame before a
+/// cut and another after it while the display stays hidden.
+const HANDOVER_GAP: f64 = 0.1;
 
 /// Per-frame state of the text-takeover morph: how far (`t`, eased 0..1) the
 /// display has yielded the frame to a non-Overlay text segment, and which
@@ -34,35 +39,60 @@ pub struct TakeoverDisplayMorph {
 
 impl InterpolatedTakeover {
     pub fn sample(frame_time: f64, segments: &[TextSegment]) -> Option<Self> {
+        // Takeovers of one layout that overlap, touch or leave only a handover
+        // gap act as one: the display does not come back between them. It
+        // enters at the first one's transition and leaves at the last one's.
+        let mut active: Vec<&TextSegment> = segments
+            .iter()
+            .filter(|s| s.enabled && s.layout != TextLayout::Overlay && s.end > s.start)
+            .collect();
+        active.sort_by(|a, b| a.start.total_cmp(&b.start));
+        let mut spans: Vec<(f64, f64, TextLayout, f64, f64)> = Vec::new();
+        for segment in active {
+            if let Some(span) = spans
+                .iter_mut()
+                .rev()
+                .find(|span| span.2 == segment.layout && segment.start <= span.1 + HANDOVER_GAP)
+            {
+                if segment.end >= span.1 {
+                    span.1 = segment.end;
+                    span.4 = segment.layout_transition;
+                }
+                continue;
+            }
+            spans.push((
+                segment.start,
+                segment.end,
+                segment.layout,
+                segment.layout_transition,
+                segment.layout_transition,
+            ));
+        }
         let mut best: Option<(f32, f64, TextLayout)> = None;
-        for segment in segments {
-            if !segment.enabled || segment.layout == TextLayout::Overlay {
+        for (start, end, layout, in_transition, out_transition) in spans {
+            if frame_time < start || frame_time > end {
                 continue;
             }
-            if frame_time < segment.start || frame_time > segment.end {
-                continue;
-            }
-            let half = ((segment.end - segment.start) / 2.0).max(MIN_TRANSITION);
-            let duration = segment.layout_transition.clamp(MIN_TRANSITION, half);
+            let half = ((end - start) / 2.0).max(MIN_TRANSITION);
             // A takeover at the very start of the timeline has nothing to morph
             // away from: the first frame already shows it (an opening title).
-            let entering = if segment.start <= 0.0 {
+            let entering = if start <= 0.0 {
                 f64::INFINITY
             } else {
-                (frame_time - segment.start) / duration
+                (frame_time - start) / in_transition.clamp(MIN_TRANSITION, half)
             };
             let progress = entering
-                .min((segment.end - frame_time) / duration)
+                .min((end - frame_time) / out_transition.clamp(MIN_TRANSITION, half))
                 .clamp(0.0, 1.0) as f32;
             if progress <= 0.0 {
                 continue;
             }
             let replace = match best {
                 None => true,
-                Some((t, start, _)) => progress > t || (progress == t && segment.start > start),
+                Some((t, best_start, _)) => progress > t || (progress == t && start > best_start),
             };
             if replace {
-                best = Some((progress, segment.start, segment.layout));
+                best = Some((progress, start, layout));
             }
         }
         best.map(|(progress, _, layout)| {
@@ -202,6 +232,35 @@ mod tests {
         assert_eq!(InterpolatedTakeover::sample(0.0, &segments).unwrap().t, 1.0);
         let exiting = InterpolatedTakeover::sample(3.75, &segments).unwrap();
         assert!(exiting.t > 0.0 && exiting.t < 1.0);
+    }
+
+    #[test]
+    fn touching_takeovers_hand_over_without_the_display_returning() {
+        let segments = [
+            segment(TextLayout::Fullscreen, 0.0, 3.0),
+            segment(TextLayout::Fullscreen, 3.0, 5.0),
+            segment(TextLayout::Fullscreen, 5.04, 8.0),
+        ];
+        for t in [2.9, 3.0, 3.1, 4.99, 5.02, 5.1] {
+            assert_eq!(
+                InterpolatedTakeover::sample(t, &segments).unwrap().t,
+                1.0,
+                "at {t}"
+            );
+        }
+        let exiting = InterpolatedTakeover::sample(7.75, &segments).unwrap();
+        assert!(exiting.t > 0.0 && exiting.t < 1.0);
+    }
+
+    #[test]
+    fn takeovers_further_apart_each_ramp() {
+        let segments = [
+            segment(TextLayout::Fullscreen, 1.0, 3.0),
+            segment(TextLayout::Fullscreen, 3.5, 5.0),
+        ];
+        assert!(InterpolatedTakeover::sample(3.2, &segments).is_none());
+        let exiting = InterpolatedTakeover::sample(2.9, &segments).unwrap();
+        assert!(exiting.t < 1.0);
     }
 
     #[test]
