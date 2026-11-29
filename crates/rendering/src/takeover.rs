@@ -44,7 +44,14 @@ impl InterpolatedTakeover {
             }
             let half = ((segment.end - segment.start) / 2.0).max(MIN_TRANSITION);
             let duration = segment.layout_transition.clamp(MIN_TRANSITION, half);
-            let progress = ((frame_time - segment.start) / duration)
+            // A takeover at the very start of the timeline has nothing to morph
+            // away from: the first frame already shows it (an opening title).
+            let entering = if segment.start <= 0.0 {
+                f64::INFINITY
+            } else {
+                (frame_time - segment.start) / duration
+            };
+            let progress = entering
                 .min((segment.end - frame_time) / duration)
                 .clamp(0.0, 1.0) as f32;
             if progress <= 0.0 {
@@ -190,6 +197,14 @@ mod tests {
     }
 
     #[test]
+    fn a_takeover_at_the_timeline_start_opens_already_taken_over() {
+        let segments = [segment(TextLayout::Fullscreen, 0.0, 4.0)];
+        assert_eq!(InterpolatedTakeover::sample(0.0, &segments).unwrap().t, 1.0);
+        let exiting = InterpolatedTakeover::sample(3.75, &segments).unwrap();
+        assert!(exiting.t > 0.0 && exiting.t < 1.0);
+    }
+
+    #[test]
     fn overlay_segments_never_produce_a_takeover() {
         let segments = [segment(TextLayout::Overlay, 0.0, 10.0)];
         assert!(InterpolatedTakeover::sample(5.0, &segments).is_none());
@@ -205,8 +220,8 @@ mod tests {
 
     #[test]
     fn takeover_ramps_in_and_out() {
-        let segments = [segment(TextLayout::Fullscreen, 0.0, 10.0)];
-        let entering = InterpolatedTakeover::sample(0.25, &segments).unwrap();
+        let segments = [segment(TextLayout::Fullscreen, 1.0, 10.0)];
+        let entering = InterpolatedTakeover::sample(1.25, &segments).unwrap();
         assert!(entering.t > 0.0 && entering.t < 1.0);
         let held = InterpolatedTakeover::sample(5.0, &segments).unwrap();
         assert_eq!(held.t, 1.0);
