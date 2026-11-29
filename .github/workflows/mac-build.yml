@@ -3,6 +3,7 @@ name: mac-build
 # Self-built Cap (GPUI app) for Apple Silicon Macs. Ad-hoc signed unless the
 # repo has APPLE_SIGNING_IDENTITY + APPLE_CERTIFICATE secrets. Update checks
 # against Cap's release channel are compiled out (CAP_NO_UPDATES).
+# Includes the fork's rendering patches (caption fonts, text takeovers).
 
 on:
   workflow_dispatch:
